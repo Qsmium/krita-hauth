@@ -23,33 +23,24 @@ QString HAuthAction::toString()
 QByteArray HAuthAction::HAuthListToByteArray(QList<HAuthAction> hauthList)
 {
     QByteArray returnArray;
+
+    //We need to do this with a data stream to correctly convert the data type to byte
+    QDataStream out(&returnArray, QIODevice::WriteOnly);
     
     // Go through array
     // First we save the length of the array. I.e how many HAuthActions there are in the entire list
-    returnArray.append(hauthList.count());
+    out << static_cast<qint32>(hauthList.count());
 
     // Then we go through each array and do the same there
     for (HAuthAction &action : hauthList) {
-        // Save the timestamp of the action
 
-        returnArray.append(reinterpret_cast<const char *>(&action.strokeEndTimestamp),
-                           sizeof(action.strokeEndTimestamp));
+
+        // Save the timestamp of the action
+        out << static_cast<qint64>(action.strokeEndTimestamp);
 
         // Then save the length of the action arrays
-        returnArray.append(action.strokePoints.count());
-
-        // Then we save the actual action arrays
-        for (int i = 0; i < action.strokePoints.count(); i++) 
-        {
-            QVector2D vec = action.strokePoints[i];
-            returnArray.append(reinterpret_cast<const char *>(&vec), sizeof(vec));
-        }
-
-        for (int i = 0; i < action.strokePoints.count(); i++) 
-        {
-            QVector2D vec = action.strokePointsCanvasspace[i];
-            returnArray.append(reinterpret_cast<const char *>(&vec), sizeof(vec));
-        }
+        out << action.strokePoints;
+        out << action.strokePointsCanvasspace;
     }
 
     return returnArray;
@@ -60,57 +51,39 @@ QList<HAuthAction> HAuthAction::HAuthListFromByteArray(QByteArray *byteArray)
     //Construct the QList
     QList<HAuthAction> returnList;
 
+    //Sanity check
+    if (!byteArray || byteArray->isEmpty()) 
+    {
+        return returnList;
+    }
+
+    // We do the same stream thingy
+    QDataStream in(*byteArray);
+
     //We just the the same operation as the saving into byte array but reversed
     //First we get the amount of indices that are in the top level qlist
-    int listCount = byteArray->at(0);
+    qint32 listCount = 0;
+    in >> listCount;
 
     //Then go through the list with the list count
     //During the time that we go through the list we keep count of what index we're at
     int byteArrayIndex = sizeof(listCount);
-    for (int i = 0; i < listCount; i++)
+
+    //Instead of the (previous convoluted code) we just do this
+    for (qint32 i = 0; i < listCount && in.status() == QDataStream::Ok; i++) 
     {
-        //Construct new HAuthAction
+        // Construct new HAuthAction
         HAuthAction authAct;
 
-        //Grab timestamp
-        long long strokeEndTimestamp = 0;
-        std::memcpy(&strokeEndTimestamp, byteArray->constData() + byteArrayIndex, sizeof(strokeEndTimestamp));
-        authAct.strokeEndTimestamp = strokeEndTimestamp;
-        byteArrayIndex += sizeof(strokeEndTimestamp);
+        // Grab timestamp
+        qint64 timestamp = 0;
+        in >> authAct.strokeEndTimestamp;
 
-        //Grab the action arrays
-        int actionArrayLength = byteArray->at(byteArrayIndex);
-        byteArrayIndex += sizeof(actionArrayLength);
+        //Now we can easily reconstruct the stroke points using the data stream :)
+        in >> authAct.strokePoints;
+        in >> authAct.strokePointsCanvasspace;
 
-        //Construct arrays
-        QList<QVector2D> globalPosArray;
-        QList<QVector2D> canvasPosArray;
-
-        for (int k = 0; k < actionArrayLength; k++)
-        {
-            QVector2D strokePos;
-            std::memcpy(&strokePos, byteArray->constData() + byteArrayIndex, sizeof(strokePos));
-            byteArrayIndex += sizeof(strokePos);
-
-            //Attach stroke pos to constructed arrays
-            globalPosArray.append(strokePos);
-        }
-
-        for (int k = 0; k < actionArrayLength; k++) 
-        {
-            QVector2D strokePos;
-            std::memcpy(&strokePos, byteArray->constData() + byteArrayIndex, sizeof(strokePos));
-            byteArrayIndex += sizeof(strokePos);
-
-            // Attach stroke pos to constructed arrays
-            canvasPosArray.append(strokePos);
-        }
-
-        //Attach array to new HAuth
-        authAct.strokePoints = globalPosArray;
-        authAct.strokePointsCanvasspace = canvasPosArray;
-
-        //Attach Hauth
+        //And then we just write this to the Hauth action list
         returnList.append(authAct);
     }
 
